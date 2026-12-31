@@ -1,26 +1,42 @@
-use conicopt_core::box_iterations;
-use std::{hint::black_box, time::Instant};
+use conicopt_core::{NeutralProjection, Panel};
+use std::{
+    env,
+    fs::File,
+    hint::black_box,
+    io::{BufWriter, Write},
+    time::Instant,
+};
 
-fn main() {
-    let n = 65536;
-    let inv: Vec<_> = (0..n).map(|i| 1. / (2. + (i % 7) as f64 / 4.)).collect();
-    let c: Vec<_> = (0..n).map(|i| (i % 257) as f64 / 32. - 4.).collect();
-    let lower = vec![-1.; n];
-    let upper = vec![1.; n];
-    let mut z = vec![0.; n];
-    let mut y = vec![0.; n];
-    for run in 0..13 {
-        z.fill(0.);
-        y.fill(0.);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = env::args().collect();
+    if args.len() != 7 {
+        return Err("kernel INPUT.csv.gz OUTPUT.bin CAP STEPS THREADS RUNS".into());
+    }
+    let panel = Panel::read(&args[1])?;
+    let mut qp = NeutralProjection::new(&panel.returns, panel.names.len(), args[3].parse()?)?;
+    let steps = args[4].parse()?;
+    let threads = args[5].parse()?;
+    let runs: usize = args[6].parse()?;
+    for run in 0..runs + 2 {
+        qp.reset();
         let start = Instant::now();
-        box_iterations(&inv, &c, &lower, &upper, &mut z, &mut y, 64);
-        black_box((&z, &y));
+        qp.iterate(steps, threads);
+        black_box(&qp);
         let ns = start.elapsed().as_nanos();
-        let hash = z.iter().chain(&y).fold(14695981039346656037u64, |h, v| {
-            (h ^ v.to_bits()).wrapping_mul(1099511628211)
-        });
         if run >= 2 {
-            println!("{ns} {hash:016x}")
+            let (z, y) = qp.solution();
+            let hash = z.iter().chain(&y).fold(14695981039346656037u64, |h, v| {
+                (h ^ v.to_bits()).wrapping_mul(1099511628211)
+            });
+            println!("{ns} {hash:016x}");
+            if run == runs + 1 {
+                let mut f = BufWriter::new(File::create(&args[2])?);
+                for v in z.iter().chain(&y) {
+                    f.write_all(&v.to_le_bytes())?;
+                }
+                f.flush()?;
+            }
         }
     }
+    Ok(())
 }

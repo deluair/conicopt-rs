@@ -10,6 +10,9 @@ fn rows(a: &Csc, transpose: bool, symmetric: bool) -> Vec<Row> {
     for j in 0..a.n {
         for k in a.colptr[j]..a.colptr[j + 1] {
             let i = a.rowval[k];
+            if a.nzval[k] == 0. {
+                continue;
+            }
             let v = rat(a.nzval[k]);
             if transpose || symmetric {
                 out[j].insert(i, v.clone());
@@ -28,13 +31,17 @@ fn dot(row: &Row, v: &[Rational]) -> Rational {
 
 // Keep the free coordinates of the numerical ray and solve the homogeneous
 // equalities exactly. A changed sign or failed strict inequality rejects it.
-fn project(equations: &[Row], v: &mut [Rational]) {
+fn project(equations: &[&Row], v: &mut [Rational]) {
     let mut pivots = BTreeMap::<usize, Row>::new();
+    let zero = rat(0.);
     for eq in equations {
-        let mut row = eq.clone();
-        row.retain(|&j, _| v[j] != rat(0.));
+        let mut row: Row = eq
+            .iter()
+            .filter(|(j, _)| v[**j] != zero)
+            .map(|(&j, a)| (j, a.clone()))
+            .collect();
         while let Some((j, a)) = row.pop_first() {
-            if a == rat(0.) {
+            if a == zero {
                 continue;
             }
             if let Some(prev) = pivots.get(&j) {
@@ -56,17 +63,19 @@ fn project(equations: &[Row], v: &mut [Rational]) {
 }
 
 pub(crate) fn recover(m: &Qp, primal: bool, ray: &[f64]) -> Option<Vec<Rational>> {
-    if !finite(ray) {
+    if ray.len() != (if primal { m.a.m } else { m.a.n }) || !finite(ray) {
         return None;
     }
     let a = rows(&m.a, primal, false);
-    let equations = if primal {
-        a.clone()
+    let p;
+    let equations: Vec<&Row> = if primal {
+        a.iter().collect()
     } else {
-        let mut eq = rows(&m.p, false, true);
+        p = rows(&m.p, false, true);
+        let mut eq: Vec<_> = p.iter().collect();
         for (i, row) in a.iter().enumerate() {
             if m.lower[i].is_finite() && m.upper[i].is_finite() {
-                eq.push(row.clone())
+                eq.push(row)
             }
         }
         eq

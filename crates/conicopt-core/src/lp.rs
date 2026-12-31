@@ -92,17 +92,22 @@ impl LinearModel {
     }
     pub fn from_qp(qp: &Qp) -> Result<Self> {
         qp.validate()?;
+        if qp
+            .q
+            .iter()
+            .chain(&qp.lower)
+            .chain(&qp.upper)
+            .any(|v| v.is_finite() && v.abs() >= 1e20)
+        {
+            return Err("rescale finite costs and bounds below HiGHS infinity threshold".into());
+        }
         let h = Self::new()?;
         let a = &qp.a;
         let sizes = indices(&[a.n, a.m, a.nnz(), qp.p.nnz()])?;
         let start = indices(&a.colptr)?;
         let index = indices(&a.rowval)?;
-        // HiGHS expects the lower triangle. Transpose by swapping triplet coordinates.
-        let mut cols = Vec::with_capacity(qp.p.nnz());
-        for j in 0..a.n {
-            cols.extend(std::iter::repeat_n(j, qp.p.colptr[j + 1] - qp.p.colptr[j]))
-        }
-        let p = Csc::new_from_triplets(a.n, a.n, cols, qp.p.rowval.clone(), qp.p.nzval.clone());
+        // HiGHS expects the lower triangle.
+        let p = Csc::from(qp.p.t());
         let ps = indices(&p.colptr)?;
         let pi = indices(&p.rowval)?;
         unsafe {
@@ -237,6 +242,9 @@ impl LinearModel {
     /// Retain the basis for subsequent dual simplex reoptimization.
     pub fn update_row(&mut self, row: usize, lower: f64, upper: f64) -> Result<()> {
         if row >= self.size().1
+            || [lower, upper]
+                .iter()
+                .any(|v| v.is_finite() && v.abs() >= 1e20)
             || !(lower <= upper && lower < f64::INFINITY && upper > f64::NEG_INFINITY)
         {
             return Err("invalid row or bounds".into());

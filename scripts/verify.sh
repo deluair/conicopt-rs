@@ -5,13 +5,24 @@ if [[ -d .github/workflows ]] && find .github/workflows \( -iname '*.yml' -o -in
     echo "Hosted workflow detected" >&2
     exit 1
 fi
-if git ls-files | grep -E '(^|/)(\.status|\.prompt\.txt|\.runner\.sh|\.run\.log|\.events\.jsonl|\.last\.md|.*\.DONE)$'; then
+if git ls-files | grep -E '(^|/)(\.status|\.prompt\.txt|\.runner\.sh|\.run\.log|\.events\.jsonl|\.last\.md|.*\.DONE|.*\.log|.*\.dta|target/.*|__pycache__/.*)$'; then
     echo "Tracked runner artifact" >&2
     exit 1
 fi
+export RUSTFLAGS="-C target-cpu=native"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 cargo fmt --all --check
 cargo clippy --locked --release --all-targets -- -D warnings
 cargo test --release --locked
 cargo build --locked --release --bins
-clang -std=c11 -Wall -Wextra -Werror -O3 -ffp-contract=off benchmarks/reference.c -lm -o target/reference
-UV_CACHE_DIR="$PWD/target/uv-cache" uv run --no-project --python 3.12 --with scipy==1.18.1 python benchmarks/check.py
+case "$(uname -m)" in
+    arm64|aarch64) cpu=-mcpu=native ;;
+    *) cpu=-march=native ;;
+esac
+export CLANG_FLAGS="-std=c11 -Wall -Wextra -Werror -O3 $cpu -ffp-contract=off -pthread"
+clang $CLANG_FLAGS benchmarks/reference.c -lm -o target/reference
+if [[ -x /tmp/sota-venv/bin/python ]]; then
+    /tmp/sota-venv/bin/python benchmarks/check.py "$@"
+else
+    python3 benchmarks/check.py "$@"
+fi
